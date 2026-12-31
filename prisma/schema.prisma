@@ -1,0 +1,702 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  SUPER_ADMIN
+  HR_ADMIN
+  ACCOUNTANT
+  STAFF
+}
+
+enum StaffStatus {
+  ACTIVE
+  INACTIVE
+  LEFT
+}
+
+enum SalaryType {
+  MONTHLY
+  DAILY
+}
+
+enum AttendanceStatus {
+  PRESENT
+  ABSENT
+  HALF_DAY
+  WEEKLY_OFF
+  HOLIDAY
+  PAID_LEAVE
+  UNPAID_LEAVE
+}
+
+enum LeaveStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+enum PayStatus {
+  UNPAID
+  PARTIAL
+  PAID
+}
+
+enum AdvanceType {
+  ADVANCE
+  LOAN
+}
+
+enum LedgerType {
+  SALARY
+  PAYMENT
+  ADVANCE
+  LOAN
+  ADJUSTMENT
+}
+
+model Company {
+  id          String   @id @default(cuid())
+  code        String   @unique
+  name        String
+  tagline     String?
+  address     String?
+  phone       String?
+  email       String?
+  logo        String? // data URL
+  weeklyOff   Int      @default(0) // 0 = Sunday ... 6 = Saturday
+  sheetId     String?
+  active      Boolean  @default(true)
+  createdAt   DateTime @default(now())
+
+  // TallyPrime integration (default: dry-run / export XML only)
+  tallyUrl         String?
+  tallyCompanyName String?
+  tallyLiveEnabled Boolean @default(false)
+
+  // WhatsApp notifications (Meta WhatsApp Cloud API). Token comes from env WHATSAPP_TOKEN only.
+  waEnabled      Boolean @default(false)
+  waLive         Boolean @default(false) // false = log only (dry run)
+  waAdminNumbers String? // comma separated, with country code e.g. 9198xxxxxxx
+  waTemplate     String? // optional approved template name with one {{1}} body parameter
+  waLang         String  @default("en")
+
+  // Staff self sign-up with OTP sent to the mobile number saved in Staff Master (off by default)
+  otpSignupEnabled Boolean @default(false)
+
+  tallyLedgers TallyLedgerMap[]
+  tallyVouchers TallyVoucher[]
+  waMessages   WhatsAppMessage[]
+  sharedDocs   SharedDocument[]
+  letterTemplates LetterTemplate[]
+  issuedLetters   IssuedLetter[]
+  groups          StaffGroup[]
+  contractors     Contractor[]
+  shifts          Shift[]
+
+  users         User[]
+  departments   Department[]
+  staff         Staff[]
+  attendance    Attendance[]
+  leaveTypes    LeaveType[]
+  leaves        LeaveApplication[]
+  payslips      Payslip[]
+  payments      SalaryPayment[]
+  advances      StaffAdvance[]
+  ledger        LedgerEntry[]
+  holidays      Holiday[]
+  notifications Notification[]
+  auditLogs     AuditLog[]
+  counters      Counter[]
+  syncLogs      SyncLog[]
+}
+
+model User {
+  id                 String    @id @default(cuid())
+  email              String    @unique
+  username           String?   @unique // optional login id, e.g. Ranjeet_admin_hr
+  name               String
+  passwordHash       String
+  role               Role
+  active             Boolean   @default(true)
+  companyId          String?
+  company            Company?  @relation(fields: [companyId], references: [id])
+  staffId            String?   @unique
+  staff              Staff?    @relation(fields: [staffId], references: [id])
+  resetTokenHash     String?
+  resetTokenExpiry   DateTime?
+  mustChangePassword Boolean   @default(false)
+  lastLoginAt        DateTime?
+  createdAt          DateTime  @default(now())
+
+  logins        LoginHistory[]
+  notifications Notification[]
+  auditLogs     AuditLog[]
+}
+
+model RolePermission {
+  id         String @id @default(cuid())
+  role       Role
+  permission String
+
+  @@unique([role, permission])
+}
+
+model LoginHistory {
+  id        String   @id @default(cuid())
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  email     String
+  success   Boolean
+  reason    String?
+  ip        String?
+  userAgent String?
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+}
+
+model Counter {
+  id        String  @id @default(cuid())
+  companyId String
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  key       String
+  value     Int     @default(0)
+
+  @@unique([companyId, key])
+}
+
+model Department {
+  id        String  @id @default(cuid())
+  companyId String
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  name      String
+  staff     Staff[]
+
+  @@unique([companyId, name])
+}
+
+model Staff {
+  id             String      @id @default(cuid())
+  companyId      String
+  company        Company     @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  staffCode      String
+  name           String
+  fatherName     String?
+  gender         String?
+  dob            DateTime?   @db.Date
+  phone          String?
+  email          String?
+  address        String?
+  aadhaar        String?
+  pan            String?
+  bankName       String?
+  bankAccount    String?
+  ifsc           String?
+  uan            String?
+  esic           String?
+  departmentId   String?
+  department     Department? @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  designation    String?
+  joiningDate    DateTime    @db.Date
+  leavingDate    DateTime?   @db.Date
+  status         StaffStatus @default(ACTIVE)
+  salaryType     SalaryType  @default(MONTHLY)
+  basicSalary    Decimal     @default(0) @db.Decimal(12, 2) // monthly basic, or daily rate if DAILY
+  hra            Decimal     @default(0) @db.Decimal(12, 2)
+  conveyance     Decimal     @default(0) @db.Decimal(12, 2)
+  otherAllowance Decimal     @default(0) @db.Decimal(12, 2)
+  otRatePerHour  Decimal     @default(0) @db.Decimal(10, 2) // 0 = auto (basic / days / work hours)
+  thumbNo        String? // biometric / thumb machine number
+  payMode        String      @default("CASH") // BANK or CASH salary
+  groupId        String?
+  group          StaffGroup? @relation(fields: [groupId], references: [id], onDelete: SetNull)
+  contractorId   String?
+  contractor     Contractor? @relation(fields: [contractorId], references: [id], onDelete: SetNull)
+  shiftId        String?
+  shift          Shift?      @relation(fields: [shiftId], references: [id], onDelete: SetNull)
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+
+  user       User?
+  documents  StaffDocument[]
+  attendance Attendance[]
+  leaves     LeaveApplication[]
+  allocations LeaveAllocation[]
+  payslips   Payslip[]
+  payments   SalaryPayment[]
+  advances   StaffAdvance[]
+  ledger     LedgerEntry[]
+  letters    IssuedLetter[]
+  revisions  SalaryRevision[]
+  adjustments PayAdjustment[]
+  chats       ChatThread[]
+
+  @@unique([companyId, staffCode])
+  @@index([companyId, status])
+}
+
+model StaffDocument {
+  id         String   @id @default(cuid())
+  staffId    String
+  staff      Staff    @relation(fields: [staffId], references: [id], onDelete: Cascade)
+  name       String
+  docType    String
+  mimeType   String
+  size       Int
+  data       Bytes
+  uploadedAt DateTime @default(now())
+}
+
+model Holiday {
+  id        String   @id @default(cuid())
+  companyId String
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  date      DateTime @db.Date
+  name      String
+
+  @@unique([companyId, date])
+}
+
+model Attendance {
+  id        String           @id @default(cuid())
+  companyId String
+  company   Company          @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  staffId   String
+  staff     Staff            @relation(fields: [staffId], references: [id], onDelete: Cascade)
+  date      DateTime         @db.Date
+  status    AttendanceStatus
+  otHours   Decimal          @default(0) @db.Decimal(5, 2)
+  remarks   String?
+  leaveId   String?
+  updatedAt DateTime         @updatedAt
+
+  @@unique([staffId, date])
+  @@index([companyId, date])
+}
+
+model LeaveType {
+  id          String             @id @default(cuid())
+  companyId   String
+  company     Company            @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  code        String
+  name        String
+  annualQuota Decimal            @default(0) @db.Decimal(5, 1)
+  paid        Boolean            @default(true)
+  active      Boolean            @default(true)
+  leaves      LeaveApplication[]
+  allocations LeaveAllocation[]
+
+  @@unique([companyId, code])
+}
+
+model LeaveAllocation {
+  id          String    @id @default(cuid())
+  staffId     String
+  staff       Staff     @relation(fields: [staffId], references: [id], onDelete: Cascade)
+  leaveTypeId String
+  leaveType   LeaveType @relation(fields: [leaveTypeId], references: [id], onDelete: Cascade)
+  year        Int
+  days        Decimal   @db.Decimal(5, 1)
+
+  @@unique([staffId, leaveTypeId, year])
+}
+
+model LeaveApplication {
+  id           String      @id @default(cuid())
+  companyId    String
+  company      Company     @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  staffId      String
+  staff        Staff       @relation(fields: [staffId], references: [id], onDelete: Cascade)
+  leaveTypeId  String
+  leaveType    LeaveType   @relation(fields: [leaveTypeId], references: [id])
+  fromDate     DateTime    @db.Date
+  toDate       DateTime    @db.Date
+  halfDay      Boolean     @default(false)
+  days         Decimal     @db.Decimal(5, 1)
+  reason       String
+  status       LeaveStatus @default(PENDING)
+  appliedById  String?
+  decidedById  String?
+  decidedAt    DateTime?
+  decisionNote String?
+  createdAt    DateTime    @default(now())
+
+  @@index([companyId, status])
+}
+
+model StaffAdvance {
+  id          String      @id @default(cuid())
+  companyId   String
+  company     Company     @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  staffId     String
+  staff       Staff       @relation(fields: [staffId], references: [id], onDelete: Cascade)
+  type        AdvanceType
+  date        DateTime    @db.Date
+  amount      Decimal     @db.Decimal(12, 2)
+  installment Decimal     @default(0) @db.Decimal(12, 2) // monthly recovery; 0 = recover full balance
+  mode        String      @default("CASH")
+  remarks     String?
+  createdById String?
+  createdAt   DateTime    @default(now())
+}
+
+model Payslip {
+  id                String    @id @default(cuid())
+  companyId         String
+  company           Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  staffId           String
+  staff             Staff     @relation(fields: [staffId], references: [id], onDelete: Cascade)
+  year              Int
+  month             Int
+  salaryType        SalaryType
+  daysInMonth       Int
+  presentDays       Decimal   @db.Decimal(5, 1)
+  halfDays          Int
+  weeklyOffs        Int
+  holidays          Int
+  paidLeaveDays     Decimal   @db.Decimal(5, 1)
+  unpaidLeaveDays   Decimal   @db.Decimal(5, 1)
+  absentDays        Decimal   @db.Decimal(5, 1)
+  payableDays       Decimal   @db.Decimal(5, 1)
+  otHours           Decimal   @db.Decimal(6, 2)
+  basic             Decimal   @db.Decimal(12, 2)
+  hra               Decimal   @db.Decimal(12, 2)
+  conveyance        Decimal   @db.Decimal(12, 2)
+  otherAllowance    Decimal   @db.Decimal(12, 2)
+  otRate            Decimal   @db.Decimal(10, 2)
+  otAmount          Decimal   @db.Decimal(12, 2)
+  bonus             Decimal   @db.Decimal(12, 2)
+  grossEarnings     Decimal   @db.Decimal(12, 2)
+  leaveDeduction    Decimal   @db.Decimal(12, 2)
+  advanceDeduction  Decimal   @db.Decimal(12, 2)
+  loanDeduction     Decimal   @db.Decimal(12, 2)
+  otherDeduction    Decimal   @db.Decimal(12, 2)
+  totalDeductions   Decimal   @db.Decimal(12, 2)
+  netSalary         Decimal   @db.Decimal(12, 2)
+  lateDeduction     Decimal   @default(0) @db.Decimal(12, 2) // late in / early out
+  lateNote          String? // e.g. late 3 days 2h 15m
+  salaryDivisor     Int       @default(0) // days used for per-day rate (0 = days in month)
+  rulesNote         String? // shift / rules used for this slip
+  paidAmount        Decimal   @default(0) @db.Decimal(12, 2)
+  status            PayStatus @default(UNPAID)
+  remarks           String?
+  generatedById     String?
+  createdAt         DateTime  @default(now())
+  payments          SalaryPayment[]
+
+  @@unique([staffId, year, month])
+  @@index([companyId, year, month])
+}
+
+model SalaryPayment {
+  id          String   @id @default(cuid())
+  companyId   String
+  company     Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  payslipId   String
+  payslip     Payslip  @relation(fields: [payslipId], references: [id], onDelete: Cascade)
+  staffId     String
+  staff       Staff    @relation(fields: [staffId], references: [id], onDelete: Cascade)
+  date        DateTime @db.Date
+  amount      Decimal  @db.Decimal(12, 2)
+  mode        String   @default("CASH")
+  reference   String?
+  createdById String?
+  createdAt   DateTime @default(now())
+}
+
+model LedgerEntry {
+  id        String     @id @default(cuid())
+  companyId String
+  company   Company    @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  staffId   String
+  staff     Staff      @relation(fields: [staffId], references: [id], onDelete: Cascade)
+  date      DateTime   @db.Date
+  type      LedgerType
+  refType   String?
+  refId     String?
+  narration String
+  debit     Decimal    @default(0) @db.Decimal(12, 2) // paid / given to staff
+  credit    Decimal    @default(0) @db.Decimal(12, 2) // salary earned by staff
+  createdAt DateTime   @default(now())
+
+  @@index([staffId, date])
+}
+
+model Notification {
+  id        String   @id @default(cuid())
+  companyId String?
+  company   Company? @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title     String
+  body      String?
+  link      String?
+  read      Boolean  @default(false)
+  createdAt DateTime @default(now())
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  companyId String?
+  company   Company? @relation(fields: [companyId], references: [id], onDelete: SetNull)
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  action    String
+  entity    String
+  entityId  String?
+  details   Json?
+  ip        String?
+  createdAt DateTime @default(now())
+
+  @@index([companyId, createdAt])
+}
+
+model TallyLedgerMap {
+  id         String  @id @default(cuid())
+  companyId  String
+  company    Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  key        String // SALARY_EXPENSE, SALARY_PAYABLE, STAFF_ADVANCE, OTHER_DEDUCTION, CASH, BANK, UPI, CHEQUE
+  ledgerName String
+
+  @@unique([companyId, key])
+}
+
+model TallyVoucher {
+  id            String    @id @default(cuid())
+  companyId     String
+  company       Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  kind          String // SALARY, DEDUCTION, PAYMENT, ADVANCE
+  sourceType    String // PAYSLIP, PAYMENT, ADVANCE
+  sourceId      String
+  voucherType   String // Journal / Payment
+  voucherNumber String
+  date          DateTime  @db.Date
+  amount        Decimal   @db.Decimal(12, 2)
+  narration     String
+  xml           String
+  status        String    @default("PENDING") // PENDING, EXPORTED, POSTED, FAILED
+  attempts      Int       @default(0)
+  lastError     String?
+  response      String?
+  postedAt      DateTime?
+  postedById    String?
+  createdAt     DateTime  @default(now())
+
+  @@unique([companyId, kind, sourceType, sourceId])
+  @@index([companyId, status])
+}
+
+model WhatsAppMessage {
+  id        String   @id @default(cuid())
+  companyId String
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  to        String
+  toName    String?
+  event     String
+  body      String
+  status    String // DRY_RUN, SENT, FAILED, SKIPPED
+  error     String?
+  response  String?
+  createdAt DateTime @default(now())
+
+  @@index([companyId, createdAt])
+}
+
+model SharedDocument {
+  id           String   @id @default(cuid())
+  companyId    String
+  company      Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  name         String
+  description  String?
+  mimeType     String
+  size         Int
+  data         Bytes
+  uploadedById String?
+  createdAt    DateTime @default(now())
+}
+
+model LetterTemplate {
+  id        String   @id @default(cuid())
+  companyId String
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  name      String
+  category  String // JOINING, APPOINTMENT, TERMINATION, OVERTIME, WARNING, EXPERIENCE, INCREMENT, NOTICE, OTHER
+  title     String // heading printed on the letter
+  body      String // text with {{placeholders}}
+  forStaff  Boolean  @default(true)
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  issued    IssuedLetter[]
+
+  @@unique([companyId, name])
+}
+
+model IssuedLetter {
+  id          String         @id @default(cuid())
+  companyId   String
+  company     Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  templateId  String?
+  template    LetterTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  staffId     String?
+  staff       Staff?         @relation(fields: [staffId], references: [id], onDelete: SetNull)
+  refNo       String
+  title       String
+  body        String
+  date        DateTime       @db.Date
+  createdById String?
+  createdAt   DateTime       @default(now())
+}
+
+model OtpRequest {
+  id        String    @id @default(cuid())
+  phone     String
+  staffId   String
+  codeHash  String
+  expiresAt DateTime
+  attempts  Int       @default(0)
+  usedAt    DateTime?
+  ip        String?
+  createdAt DateTime  @default(now())
+
+  @@index([phone, createdAt])
+}
+
+model SyncLog {
+  id        String   @id @default(cuid())
+  companyId String
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  target    String
+  register  String
+  rows      Int
+  success   Boolean
+  message   String?
+  createdAt DateTime @default(now())
+}
+
+/// Staff group (e.g. Packing, Loading, Office). Can carry a default shift.
+model StaffGroup {
+  id        String   @id @default(cuid())
+  companyId String
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  name      String
+  shiftId   String?
+  shift     Shift?   @relation(fields: [shiftId], references: [id], onDelete: SetNull)
+  createdAt DateTime @default(now())
+  staff     Staff[]
+
+  @@unique([companyId, name])
+}
+
+/// Labour contractor supplying staff. Can carry a default shift.
+model Contractor {
+  id        String   @id @default(cuid())
+  companyId String
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  name      String
+  phone     String?
+  address   String?
+  shiftId   String?
+  shift     Shift?   @relation(fields: [shiftId], references: [id], onDelete: SetNull)
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  staff     Staff[]
+
+  @@unique([companyId, name])
+}
+
+/// Shift / time-table with its own working rules. Staff rules: staff shift > group shift > contractor shift > default shift > company weekly off.
+model Shift {
+  id                 String   @id @default(cuid())
+  companyId          String
+  company            Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  name               String
+  startTime          String   @default("09:00")
+  endTime            String   @default("18:00")
+  workHours          Decimal  @default(8) @db.Decimal(5, 2) // hours per day, used for auto OT rate
+  weeklyOffs         Int[]    @default([0]) // 0 = Sunday ... 6 = Saturday; empty = no weekly off
+  otMultiplier       Decimal  @default(1) @db.Decimal(4, 2) // 1 = single, 1.5, 2 = double
+  salaryDivisor      Int      @default(0) // 0 = days in month, or fixed e.g. 26 / 30
+  dailyPaidWeeklyOff Boolean  @default(false) // daily-wage staff get paid for weekly off
+  dailyPaidHolidays  Boolean  @default(false) // daily-wage staff get paid for holidays
+  isDefault          Boolean  @default(false)
+  notes              String?
+  createdAt          DateTime @default(now())
+  staff              Staff[]
+  groups             StaffGroup[]
+  contractors        Contractor[]
+
+  @@unique([companyId, name])
+}
+/// Salary increment history: old salary, increment, new salary from a date.
+model SalaryRevision {
+  id            String   @id @default(cuid())
+  companyId     String
+  staffId       String
+  staff         Staff    @relation(fields: [staffId], references: [id], onDelete: Cascade)
+  effectiveFrom DateTime @db.Date
+  oldBasic      Decimal  @db.Decimal(12, 2)
+  increment     Decimal  @db.Decimal(12, 2)
+  newBasic      Decimal  @db.Decimal(12, 2)
+  remarks       String?
+  createdById   String?
+  createdAt     DateTime @default(now())
+
+  @@index([companyId, effectiveFrom])
+}
+/// Per-month entries filled before running salary (salary sheet): addition, late in/early out cut, other cut, remark.
+model PayAdjustment {
+  id             String   @id @default(cuid())
+  companyId      String
+  staffId        String
+  staff          Staff    @relation(fields: [staffId], references: [id], onDelete: Cascade)
+  year           Int
+  month          Int
+  addition       Decimal  @default(0) @db.Decimal(12, 2)
+  lateDeduction  Decimal  @default(0) @db.Decimal(12, 2)
+  lateNote       String?
+  otherDeduction Decimal  @default(0) @db.Decimal(12, 2)
+  remarks        String?
+  updatedAt      DateTime @updatedAt
+
+  @@unique([staffId, year, month])
+  @@index([companyId, year, month])
+}
+/// Staff help chat: one thread per issue (salary, kharchi / expense, other). Staff write from the portal, HR replies in the app.
+model ChatThread {
+  id             String        @id @default(cuid())
+  companyId      String
+  staffId        String
+  staff          Staff         @relation(fields: [staffId], references: [id], onDelete: Cascade)
+  topic          String // SALARY, KHARCHI, LEAVE, OTHER
+  subject        String
+  status         String        @default("OPEN") // OPEN, CLOSED
+  unreadForStaff Int           @default(0)
+  unreadForHr    Int           @default(0)
+  lastMessageAt  DateTime      @default(now())
+  createdAt      DateTime      @default(now())
+  messages       ChatMessage[]
+
+  @@index([companyId, status, lastMessageAt])
+  @@index([staffId])
+}
+
+model ChatMessage {
+  id        String     @id @default(cuid())
+  threadId  String
+  thread    ChatThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  fromStaff Boolean
+  userId    String?
+  userName  String
+  body      String
+  createdAt DateTime   @default(now())
+
+  @@index([threadId, createdAt])
+}

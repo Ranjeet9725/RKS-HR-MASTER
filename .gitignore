@@ -1,0 +1,22 @@
+node_modules
+.next
+.env
+.env.local
+.pgdata
+backups
+uploads
+*.tsbuildinfo
+next-env.d.ts
+
+*.zip
+/backups
+.claude
+
+# Personal business files kept in this folder - not part of the app, never upload
+/*.xlsx
+/*.xls
+/*.pdf
+/*.csv
+/*.tdl
+/*.txt
+/*.ps1

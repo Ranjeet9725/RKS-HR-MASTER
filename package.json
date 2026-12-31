@@ -1,0 +1,59 @@
+{
+  "name": "rks-hr-master",
+  "version": "1.0.0",
+  "private": true,
+  "description": "RKS HR MASTER - Smart Management. Complete Control. HR ERP with payroll, attendance, leave, staff ledger, TallyPrime XML and Google Sheets sync.",
+  "scripts": {
+    "dev": "next dev -p 3000",
+    "build": "next build",
+    "start": "next start -p 3000",
+    "db:start": "node scripts/db-local.mjs",
+    "db:migrate": "prisma migrate deploy",
+    "db:migrate:dev": "prisma migrate dev",
+    "db:seed": "tsx --env-file=.env prisma/seed.ts",
+    "db:reset": "prisma migrate reset --force",
+    "setup": "node scripts/setup-env.mjs && prisma generate",
+    "set-password": "node --env-file=.env scripts/set-password.mjs",
+    "mock:tally": "node scripts/mock-tally.mjs",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "prisma": {
+    "seed": "tsx --env-file=.env prisma/seed.ts"
+  },
+  "dependencies": {
+    "@prisma/client": "^6.19.0",
+    "bcryptjs": "^3.0.2",
+    "clsx": "^2.1.1",
+    "exceljs": "^4.4.0",
+    "google-auth-library": "^10.5.0",
+    "jose": "^6.1.0",
+    "lucide-react": "^0.548.0",
+    "next": "^15.5.6",
+    "pdf-lib": "^1.17.1",
+    "prisma": "^6.19.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "recharts": "^3.3.0",
+    "zod": "^4.1.12"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4.1.16",
+    "@types/node": "^24.9.1",
+    "@types/react": "^19.2.2",
+    "@types/react-dom": "^19.2.2",
+    "embedded-postgres": "^17.6.0-beta.15",
+    "postcss": "^8.5.6",
+    "tailwindcss": "^4.1.16",
+    "tsx": "^4.20.6",
+    "typescript": "^5.9.3",
+    "vitest": "^4.0.4"
+  },
+  "allowScripts": {
+    "@embedded-postgres/windows-x64@17.6.0-beta.15": true,
+    "@prisma/client@6.19.3": true,
+    "@prisma/engines@6.19.3": true,
+    "esbuild@0.28.2": true,
+    "prisma@6.19.3": true
+  }
+}
