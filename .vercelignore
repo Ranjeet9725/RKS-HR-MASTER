@@ -8,10 +8,10 @@ backups
 uploads
 .claude
 *.zip
-*.xlsx
-*.xls
-*.pdf
-*.csv
-*.tdl
-*.txt
-*.ps1
+/*.xlsx
+/*.xls
+/*.pdf
+/*.csv
+/*.tdl
+/*.txt
+/*.ps1

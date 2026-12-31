@@ -79,6 +79,10 @@ model Company {
   tallyUrl         String?
   tallyCompanyName String?
   tallyLiveEnabled Boolean @default(false)
+  // Tally Connector: small program on the PC / laptop where TallyPrime runs. It collects queued vouchers from this site.
+  tallyConnectorHash   String?   @unique // sha256 of the connector key (the key itself is shown once, never stored)
+  tallyConnectorSeenAt DateTime?
+  tallyConnectorInfo   Json? // last report from the connector: Tally reachable, companies open in Tally, version
 
   // WhatsApp notifications (Meta WhatsApp Cloud API). Token comes from env WHATSAPP_TOKEN only.
   waEnabled      Boolean @default(false)
@@ -486,7 +490,7 @@ model TallyVoucher {
   amount        Decimal   @db.Decimal(12, 2)
   narration     String
   xml           String
-  status        String    @default("PENDING") // PENDING, EXPORTED, POSTED, FAILED
+  status        String    @default("PENDING") // PENDING, EXPORTED, QUEUED (waiting for connector), SENDING, POSTED, FAILED
   attempts      Int       @default(0)
   lastError     String?
   response      String?

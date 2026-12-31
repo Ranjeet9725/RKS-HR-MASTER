@@ -1,5 +1,6 @@
 // TallyPrime XML integration. Vouchers are prepared from payroll data, previewed, then either
 // exported as an XML file (default, dry run) or posted to a TallyPrime HTTP server after explicit confirmation.
+import { createHash, randomBytes } from "node:crypto";
 import { prisma } from "./db";
 import { nextCounter } from "./audit";
 import { HttpError, monthLabel, num, round2 } from "./util";
@@ -136,6 +137,10 @@ export async function postVouchers(companyId: string, ids: string[], userId: str
       results.push({ id: v.id, number: v.voucherNumber, ok: false, message: "Already posted - skipped (duplicate prevention)" });
       continue;
     }
+    if (v.status === "QUEUED" || v.status === "SENDING") {
+      results.push({ id: v.id, number: v.voucherNumber, ok: false, message: "Waiting for the Tally Connector - skipped (duplicate prevention)" });
+      continue;
+    }
     try {
       const res = await fetch(company.tallyUrl!, { method: "POST", headers: { "Content-Type": "text/xml" }, body: envelope(company.tallyCompanyName, [v.xml]), signal: AbortSignal.timeout(20000) });
       const text = await res.text();
@@ -150,4 +155,95 @@ export async function postVouchers(companyId: string, ids: string[], userId: str
     }
   }
   return results;
+}
+
+// ---------------- Tally Connector (program on the Tally PC / laptop) ----------------
+// The website (e.g. on Vercel) cannot reach a TallyPrime inside the office network. The connector runs next to
+// TallyPrime, asks this site every few seconds for vouchers the user has queued ("Send to Tally"), posts them to the
+// local TallyPrime and reports Tally's answer back. Nothing goes to Tally unless a person queued it.
+export const CONNECTOR_ONLINE_MS = 2 * 60 * 1000;
+
+export function hashConnectorKey(key: string) {
+  return createHash("sha256").update(key.trim()).digest("hex");
+}
+
+export function newConnectorKey() {
+  return "rkstc_" + randomBytes(24).toString("base64url");
+}
+
+export async function companyForConnector(key: string | null) {
+  if (!key || !key.startsWith("rkstc_")) throw new HttpError(401, "Connector key missing or wrong");
+  const c = await prisma.company.findUnique({ where: { tallyConnectorHash: hashConnectorKey(key) } });
+  if (!c) throw new HttpError(401, "Connector key is not valid (maybe a new key was made on the website)");
+  return c;
+}
+
+export type ConnectorInfo = { tallyOk?: boolean; tallyUrl?: string; companies?: string[]; error?: string; version?: string; computer?: string };
+
+export function connectorStatus(c: { tallyConnectorHash: string | null; tallyConnectorSeenAt: Date | null; tallyConnectorInfo: unknown; tallyCompanyName: string | null }) {
+  const info = (c.tallyConnectorInfo ?? {}) as ConnectorInfo;
+  const online = !!c.tallyConnectorSeenAt && Date.now() - c.tallyConnectorSeenAt.getTime() < CONNECTOR_ONLINE_MS;
+  const companies = Array.isArray(info.companies) ? info.companies.map(String).slice(0, 50) : [];
+  const want = c.tallyCompanyName?.trim();
+  const companyOpen = !want ? null : companies.some((n) => n.trim().toLowerCase() === want.toLowerCase());
+  return {
+    configured: !!c.tallyConnectorHash,
+    online,
+    seenAt: c.tallyConnectorSeenAt,
+    tallyOk: online && !!info.tallyOk,
+    tallyUrl: info.tallyUrl ?? null,
+    companies,
+    companyName: want || null,
+    companyOpen,
+    error: info.error ?? null,
+    computer: info.computer ?? null,
+    version: info.version ?? null,
+  };
+}
+
+/** Connector check-in: saves its report and hands out up to 10 queued vouchers (marked SENDING so they go only once). */
+export async function connectorPoll(companyId: string, info: ConnectorInfo) {
+  const clean: ConnectorInfo = {
+    tallyOk: !!info.tallyOk,
+    tallyUrl: String(info.tallyUrl ?? "").slice(0, 200),
+    companies: Array.isArray(info.companies) ? info.companies.map((x) => String(x).slice(0, 120)).slice(0, 50) : [],
+    error: info.error ? String(info.error).slice(0, 300) : undefined,
+    version: String(info.version ?? "").slice(0, 20),
+    computer: String(info.computer ?? "").slice(0, 60),
+  };
+  const company = await prisma.company.update({ where: { id: companyId }, data: { tallyConnectorSeenAt: new Date(), tallyConnectorInfo: clean } });
+  if (!clean.tallyOk) return { tallyCompany: company.tallyCompanyName, vouchers: [] };
+  const queued = await prisma.tallyVoucher.findMany({ where: { companyId, status: "QUEUED" }, orderBy: [{ date: "asc" }, { voucherNumber: "asc" }], take: 10, select: { id: true } });
+  if (!queued.length) return { tallyCompany: company.tallyCompanyName, vouchers: [] };
+  await prisma.tallyVoucher.updateMany({ where: { id: { in: queued.map((q) => q.id) }, status: "QUEUED" }, data: { status: "SENDING" } });
+  const vs = await prisma.tallyVoucher.findMany({ where: { id: { in: queued.map((q) => q.id) }, status: "SENDING" }, orderBy: [{ date: "asc" }, { voucherNumber: "asc" }] });
+  return {
+    tallyCompany: company.tallyCompanyName,
+    vouchers: vs.map((v) => ({ id: v.id, number: v.voucherNumber, amount: num(v.amount), xml: envelope(company.tallyCompanyName, [v.xml]) })),
+  };
+}
+
+/** Connector result: Tally's raw answer is checked again here; only a clean "created" answer marks a voucher POSTED. */
+export async function connectorResults(companyId: string, results: { id: string; response?: string | null; error?: string | null }[]) {
+  const out: { id: string; number: string; ok: boolean; message: string }[] = [];
+  for (const r of results.slice(0, 50)) {
+    const v = await prisma.tallyVoucher.findFirst({ where: { id: String(r.id), companyId } });
+    if (!v || v.status !== "SENDING") continue;
+    const text = String(r.response ?? "");
+    const parsed = text ? parseTallyResponse(text) : null;
+    const ok = !r.error && !!parsed?.ok;
+    const msg = ok
+      ? "Posted"
+      : r.error
+        ? String(r.error).slice(0, 500)
+        : parsed?.lineErrors.join("; ") || `Tally did not create the voucher (created ${parsed?.created ?? 0}, errors ${parsed?.errors ?? 0})`;
+    await prisma.tallyVoucher.update({
+      where: { id: v.id },
+      data: ok
+        ? { status: "POSTED", attempts: { increment: 1 }, lastError: null, response: text.slice(0, 2000), postedAt: new Date() }
+        : { status: "FAILED", attempts: { increment: 1 }, lastError: msg.slice(0, 1000), response: text.slice(0, 2000) || null },
+    });
+    out.push({ id: v.id, number: v.voucherNumber, ok, message: msg });
+  }
+  return out;
 }

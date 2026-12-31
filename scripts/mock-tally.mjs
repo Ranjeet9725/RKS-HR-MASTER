@@ -11,6 +11,12 @@ http
     let body = "";
     req.on("data", (c) => (body += c));
     req.on("end", () => {
+      if (body.includes("List of Companies")) {
+        // read-only "which companies are open" request used by the Tally Connector
+        console.log(`[${new Date().toLocaleTimeString()}] company list asked`);
+        res.writeHead(200, { "content-type": "text/xml" });
+        return res.end(`<ENVELOPE><BODY><DATA><COLLECTION><COMPANY NAME="Mock Company Pvt Ltd"><NAME>Mock Company Pvt Ltd</NAME></COMPANY></COLLECTION></DATA></BODY></ENVELOPE>`);
+      }
       const fail = (req.url || "").includes("fail=1");
       const vouchers = (body.match(/<VOUCHER\b/g) || []).length;
       count += vouchers;

@@ -1,10 +1,11 @@
 "use client";
-import { useState } from "react";
-import { FileCode2, Download, Send, Eye, RotateCcw, Trash2 } from "lucide-react";
+import { useEffect, useState } from "react";
+import { FileCode2, Download, Send, Eye, RotateCcw, Trash2, Laptop, KeyRound, CheckCircle2, XCircle, Copy } from "lucide-react";
 import { useApi, Spinner, ErrorBox, Empty, Badge, apiFetch, toast, fmtMoney, fmtDate, Modal, MONTHS } from "@/components/ui";
-import { usePerms } from "@/components/usePerms";
+import { usePerms, useMe } from "@/components/usePerms";
 
 type V = { id: string; kind: string; voucherType: string; voucherNumber: string; date: string; amount: string; narration: string; status: string; attempts: number; lastError: string | null; postedAt: string | null };
+type Conn = { configured: boolean; online: boolean; seenAt: string | null; tallyOk: boolean; tallyUrl: string | null; companies: string[]; companyName: string | null; companyOpen: boolean | null; error: string | null; computer: string | null; version: string | null };
 type Int = { tally: { url: string | null; companyName: string | null; liveEnabled: boolean; serverAllowsLive: boolean } };
 
 export default function TallyPage() {
@@ -14,7 +15,7 @@ export default function TallyPage() {
   const [year, setYear] = useState(now.getFullYear());
   const [month, setMonth] = useState(now.getMonth() + 1);
   const [status, setStatus] = useState("");
-  const { data, error, loading, reload } = useApi<{ rows: V[]; counts: Record<string, number> }>(`/api/tally?year=${year}&month=${month}&status=${status}`);
+  const { data, error, loading, reload } = useApi<{ rows: V[]; counts: Record<string, number>; connector: Conn }>(`/api/tally?year=${year}&month=${month}&status=${status}`);
   const cfg = useApi<Int>("/api/integrations");
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [preview, setPreview] = useState<{ voucherNumber: string; fullXml: string; lastError: string | null } | null>(null);
@@ -22,6 +23,43 @@ export default function TallyPage() {
   const [typed, setTyped] = useState("");
   const [results, setResults] = useState<{ number: string; ok: boolean; message: string }[] | null>(null);
   const [busy, setBusy] = useState(false);
+  const [confirmSend, setConfirmSend] = useState(false);
+  const [newKey, setNewKey] = useState<string | null>(null);
+  const isSuper = useMe()?.role === "SUPER_ADMIN";
+  const conn = data?.connector;
+  const waiting = (data?.counts.QUEUED || 0) + (data?.counts.SENDING || 0);
+  // while vouchers wait for the connector, refresh every 8 s to show Tally's answer
+  useEffect(() => {
+    if (!waiting) return;
+    const t = setInterval(reload, 8000);
+    return () => clearInterval(t);
+  }, [waiting, reload]);
+  async function makeKey(revoke = false) {
+    if (revoke ? !confirm("Remove the connector key? The connector on the laptop will stop working until a new key is made.") : conn?.configured && !confirm("Make a NEW key? The old key stops working; enter the new key in the connector on the laptop.")) return;
+    try {
+      const r = await apiFetch<{ key?: string }>("/api/tally", { body: { action: revoke ? "connector-revoke" : "connector-key" } });
+      if (r.key) setNewKey(r.key);
+      else toast("Connector key removed");
+      reload();
+    } catch (e) {
+      toast((e as Error).message, "err");
+    }
+  }
+  async function send() {
+    setBusy(true);
+    try {
+      const r = await apiFetch<{ queued: number }>("/api/tally", { body: { action: "queue", ids: [...sel], confirm: typed } });
+      toast(`${r.queued} voucher(s) sent to the queue. The connector on the laptop will post them to Tally.`);
+      setConfirmSend(false);
+      setTyped("");
+      setSel(new Set());
+      reload();
+    } catch (e) {
+      toast((e as Error).message, "err");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   const t = cfg.data?.tally;
   const liveReady = !!(t && t.serverAllowsLive && t.liveEnabled && t.url);
@@ -84,7 +122,7 @@ export default function TallyPage() {
     }
   }
   const rows = data?.rows || [];
-  const selectable = rows.filter((r) => r.status !== "POSTED");
+  const selectable = rows.filter((r) => !["POSTED", "QUEUED", "SENDING"].includes(r.status));
 
   return (
     <div className="space-y-4">
@@ -94,6 +132,48 @@ export default function TallyPage() {
           <button className="btn-primary" disabled={busy} onClick={prepare}>
             <FileCode2 size={16} /> Prepare vouchers for {MONTHS[month - 1]} {year}
           </button>
+        )}
+      </div>
+      <div className="card space-y-2 p-3 text-sm">
+        <div className="flex flex-wrap items-center gap-2">
+          <Laptop size={18} className="text-gold-600" />
+          <b className="mr-auto">Tally Connector (laptop / PC where TallyPrime runs)</b>
+          {isSuper && (
+            <>
+              <button className="btn-outline btn-sm" onClick={() => makeKey(false)}>
+                <KeyRound size={12} /> {conn?.configured ? "Make new key" : "Make connector key"}
+              </button>
+              {conn?.configured && (
+                <button className="btn-outline btn-sm text-red-600" onClick={() => makeKey(true)}>
+                  Remove key
+                </button>
+              )}
+            </>
+          )}
+        </div>
+        {!conn?.configured ? (
+          <p className="text-slate-600 dark:text-slate-300">
+            Not set up. {isSuper ? "Click Make connector key, then follow the steps." : "Ask the Super Admin to set it up."} The website cannot reach a Tally inside your laptop by itself, so a small program runs on that laptop and
+            carries the vouchers you send.
+          </p>
+        ) : (
+          <div className="flex flex-wrap items-center gap-x-6 gap-y-1">
+            <span className={conn.online ? "text-emerald-700" : "text-red-600"}>
+              {conn.online ? <CheckCircle2 size={14} className="inline" /> : <XCircle size={14} className="inline" />} Connector {conn.online ? `online${conn.computer ? ` on ${conn.computer}` : ""}` : conn.seenAt ? `offline (last seen ${new Date(conn.seenAt).toLocaleString("en-IN")})` : "never connected yet"}
+            </span>
+            {conn.online && (
+              <span className={conn.tallyOk ? "text-emerald-700" : "text-red-600"}>
+                {conn.tallyOk ? `TallyPrime OK (${conn.tallyUrl})` : conn.error || "TallyPrime not reachable"}
+              </span>
+            )}
+            {conn.online && conn.tallyOk && (
+              <span className={conn.companyOpen === false ? "text-red-600" : "text-slate-600 dark:text-slate-300"}>
+                Open in Tally: {conn.companies.join(", ") || "no company"}
+                {conn.companyName ? (conn.companyOpen ? ` - "${conn.companyName}" is open` : ` - "${conn.companyName}" (set in Integrations) is NOT open`) : " - set the Tally company name in Integrations"}
+              </span>
+            )}
+            {waiting > 0 && <span className="text-amber-700">{waiting} voucher(s) waiting for the connector</span>}
+          </div>
         )}
       </div>
       <div className={`rounded-lg border p-3 text-sm ${liveReady ? "border-amber-400 bg-amber-50 dark:bg-amber-950" : "border-emerald-400 bg-emerald-50 dark:bg-emerald-950"}`}>
@@ -118,7 +198,7 @@ export default function TallyPage() {
         <input type="number" className="input max-w-[100px]" value={year} onChange={(e) => setYear(+e.target.value)} />
         <select className="input max-w-[150px]" value={status} onChange={(e) => setStatus(e.target.value)}>
           <option value="">All status</option>
-          {["PENDING", "EXPORTED", "POSTED", "FAILED"].map((s) => (
+          {["PENDING", "EXPORTED", "QUEUED", "SENDING", "POSTED", "FAILED"].map((s) => (
             <option key={s}>{s}</option>
           ))}
         </select>
@@ -129,6 +209,9 @@ export default function TallyPage() {
           <div className="ml-auto flex gap-2">
             <button className="btn-outline" onClick={exportXml} disabled={!sel.size}>
               <Download size={16} /> Export XML ({sel.size})
+            </button>
+            <button className="btn-primary" onClick={() => { setTyped(""); setConfirmSend(true); }} disabled={!sel.size || !conn?.configured} title={conn?.configured ? "Send through the Tally Connector" : "Set up the Tally Connector first"}>
+              <Laptop size={16} /> Send to Tally ({sel.size})
             </button>
             <button className="btn-gold" onClick={() => setConfirmPost(true)} disabled={!sel.size || !liveReady} title={liveReady ? "" : "Live posting is off"}>
               <Send size={16} /> Post to Tally ({sel.size})
@@ -161,7 +244,7 @@ export default function TallyPage() {
             <tbody>
               {rows.map((r) => (
                 <tr key={r.id}>
-                  <td>{r.status !== "POSTED" && <input type="checkbox" checked={sel.has(r.id)} onChange={() => toggle(r.id)} />}</td>
+                  <td>{!["POSTED", "QUEUED", "SENDING"].includes(r.status) && <input type="checkbox" checked={sel.has(r.id)} onChange={() => toggle(r.id)} />}</td>
                   <td>{fmtDate(r.date)}</td>
                   <td className="font-mono text-xs">{r.voucherNumber}</td>
                   <td>
@@ -173,19 +256,19 @@ export default function TallyPage() {
                   </td>
                   <td className="text-right">{fmtMoney(r.amount)}</td>
                   <td>
-                    <Badge v={r.status === "POSTED" ? "PAID" : r.status === "FAILED" ? "REJECTED" : r.status === "EXPORTED" ? "PARTIAL" : "PENDING"} label={r.status} />
+                    <Badge v={r.status === "POSTED" ? "PAID" : r.status === "FAILED" ? "REJECTED" : r.status === "EXPORTED" || r.status === "QUEUED" || r.status === "SENDING" ? "PARTIAL" : "PENDING"} label={r.status} />
                     {r.attempts > 0 && <div className="text-[10px] text-slate-500">tries: {r.attempts}</div>}
                   </td>
                   <td className="whitespace-nowrap text-right">
                     <button className="btn-outline btn-sm" onClick={() => show(r.id)} title="Preview XML">
                       <Eye size={12} />
                     </button>{" "}
-                    {canPost && r.status === "EXPORTED" && (
+                    {canPost && (r.status === "EXPORTED" || (r.status === "SENDING" && !conn?.online)) && (
                       <button className="btn-outline btn-sm" onClick={() => act("mark-pending", r.id)} title="File was not imported - mark pending again">
                         <RotateCcw size={12} />
                       </button>
                     )}{" "}
-                    {canPost && r.status !== "POSTED" && (
+                    {canPost && r.status !== "POSTED" && r.status !== "SENDING" && (
                       <button className="btn-outline btn-sm text-red-600" onClick={() => act("delete", r.id)}>
                         <Trash2 size={12} />
                       </button>
@@ -211,6 +294,39 @@ export default function TallyPage() {
           <button className="btn-danger w-full" disabled={typed !== "POST" || busy} onClick={post}>
             {busy ? "Posting..." : "Post now"}
           </button>
+        </div>
+      </Modal>
+      <Modal open={confirmSend} onClose={() => setConfirmSend(false)} title="Send to TallyPrime (through the Tally Connector)">
+        <div className="space-y-3 text-sm">
+          <p>
+            <b>{sel.size}</b> voucher(s) will go to the Tally Connector{conn?.computer ? <> on <b>{conn.computer}</b></> : null}, which posts them into TallyPrime
+            {conn?.companyName && <> company &quot;<b>{conn.companyName}</b>&quot;</>}. This creates entries in your real Tally books.
+          </p>
+          {!conn?.online && <p className="text-amber-700">The connector is offline right now. Vouchers will wait and go when it is started on the laptop.</p>}
+          {conn?.online && conn.companyOpen === false && <p className="text-red-600">The company set in Integrations is not open in Tally. Open it in Tally first, or Tally will reject the vouchers.</p>}
+          <p>Vouchers already posted are never sent again. Type <b>SEND</b> to confirm:</p>
+          <input className="input" value={typed} onChange={(e) => setTyped(e.target.value)} autoFocus />
+          <button className="btn-danger w-full" disabled={typed !== "SEND" || busy} onClick={send}>
+            {busy ? "Sending..." : "Send to Tally"}
+          </button>
+        </div>
+      </Modal>
+      <Modal open={!!newKey} onClose={() => setNewKey(null)} title="Tally Connector key - copy it now">
+        <div className="space-y-3 text-sm">
+          <p>This key is shown only once. Keep it private: anyone with it can collect the vouchers you send.</p>
+          <div className="flex gap-2">
+            <input className="input font-mono text-xs" readOnly value={newKey ?? ""} onFocus={(e) => e.target.select()} />
+            <button className="btn-outline" onClick={() => { navigator.clipboard.writeText(newKey ?? ""); toast("Key copied"); }}>
+              <Copy size={14} />
+            </button>
+          </div>
+          <ol className="list-decimal space-y-1 pl-5">
+            <li>On the laptop with TallyPrime, download <a className="underline" href="/tally-connector.ps1" download>tally-connector.ps1</a> (open this website on that laptop).</li>
+            <li>In TallyPrime: F1 Help &gt; Settings &gt; Connectivity &gt; TallyPrime acts as <b>Both</b>, port <b>9000</b>. Open the company.</li>
+            <li>In the Downloads folder, Shift + right-click &gt; Open PowerShell window here, and run:<br /><code className="text-xs">powershell -ExecutionPolicy Bypass -File .\tally-connector.ps1</code></li>
+            <li>Enter this website address ({typeof window !== "undefined" ? window.location.origin : ""}), paste the key, press Enter for Tally address.</li>
+            <li>Keep that window open. This page will show &quot;Connector online&quot;.</li>
+          </ol>
         </div>
       </Modal>
       <Modal open={!!results} onClose={() => setResults(null)} title="Posting result / error report">

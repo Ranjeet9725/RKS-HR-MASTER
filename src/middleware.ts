@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { SESSION_COOKIE, verifySession } from "./lib/session-token";
 
-const PUBLIC = ["/login", "/forgot-password", "/reset-password", "/api/auth/login", "/api/auth/forgot", "/api/auth/reset", "/api/auth/otp", "/signup"];
+const PUBLIC = ["/login", "/forgot-password", "/reset-password", "/api/auth/login", "/api/auth/forgot", "/api/auth/reset", "/api/auth/otp", "/signup", "/api/tally/connector", "/tally-connector.ps1"];
 
 export async function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
