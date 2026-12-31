@@ -18,7 +18,7 @@ const NAV: NavItem[] = [
   { href: "/shifts", label: "Shifts / Groups", icon: Clock, perm: "staff.view" },
   { href: "/attendance", label: "Attendance", icon: CalendarCheck, perm: "attendance.view" },
   { href: "/leave", label: "Leave", icon: CalendarDays, perm: "leave.view" },
-  { href: "/salary-sheet", label: "Salary Sheet Entries", icon: ClipboardList, perm: "payroll.view" },
+  { href: "/salary-sheet", label: "Salary Sheet", icon: ClipboardList, perm: "payroll.view" },
   { href: "/payroll", label: "Payroll", icon: Wallet, perm: "payroll.view" },
   { href: "/advances", label: "Advance / Loan", icon: HandCoins, perm: ["advance.edit", "payroll.view"] },
   { href: "/ledger", label: "Staff Ledger", icon: BookOpen, perm: "ledger.view" },

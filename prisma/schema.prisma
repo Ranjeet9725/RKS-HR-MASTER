@@ -89,6 +89,7 @@ model Company {
 
   // Staff self sign-up with OTP sent to the mobile number saved in Staff Master (off by default)
   otpSignupEnabled Boolean @default(false)
+  roundSalary      Boolean @default(true) // round salary amounts to whole rupees (like the paper salary sheet)
 
   tallyLedgers TallyLedgerMap[]
   tallyVouchers TallyVoucher[]
@@ -213,6 +214,7 @@ model Staff {
   conveyance     Decimal     @default(0) @db.Decimal(12, 2)
   otherAllowance Decimal     @default(0) @db.Decimal(12, 2)
   otRatePerHour  Decimal     @default(0) @db.Decimal(10, 2) // 0 = auto (basic / days / work hours)
+  dutyHours      Decimal?    @db.Decimal(4, 1) // own duty hours per day; empty = from shift
   thumbNo        String? // biometric / thumb machine number
   payMode        String      @default("CASH") // BANK or CASH salary
   groupId        String?
@@ -382,6 +384,9 @@ model Payslip {
   netSalary         Decimal   @db.Decimal(12, 2)
   lateDeduction     Decimal   @default(0) @db.Decimal(12, 2) // late in / early out
   lateNote          String? // e.g. late 3 days 2h 15m
+  lessHours         Decimal   @default(0) @db.Decimal(6, 2) // late in / early out hours (cut = hours x hourly rate)
+  sundayNote        String? // Sunday On/Off text from the salary sheet
+  sheetDays         Boolean   @default(false) // working days typed in the salary sheet (not from attendance)
   salaryDivisor     Int       @default(0) // days used for per-day rate (0 = days in month)
   rulesNote         String? // shift / rules used for this slip
   paidAmount        Decimal   @default(0) @db.Decimal(12, 2)
@@ -660,6 +665,11 @@ model PayAdjustment {
   year           Int
   month          Int
   addition       Decimal  @default(0) @db.Decimal(12, 2)
+  workingDays    Decimal? @db.Decimal(5, 1) // empty = from attendance
+  lessHours      Decimal  @default(0) @db.Decimal(6, 2) // late in / early out hours
+  otHours        Decimal? @db.Decimal(6, 2) // empty = from attendance
+  advance        Decimal? @db.Decimal(12, 2) // advance / kharchi cut this month; empty = from advance register
+  sundayNote     String?
   lateDeduction  Decimal  @default(0) @db.Decimal(12, 2)
   lateNote       String?
   otherDeduction Decimal  @default(0) @db.Decimal(12, 2)

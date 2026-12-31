@@ -6,6 +6,7 @@ import { HttpError, maskAadhaar, monthEnd, monthLabel, monthStart, num, parseDat
 import { outstandingFor } from "./services/payroll";
 import { leaveBalances } from "./services/leave";
 import { resolveRules, shiftInclude, DAY_SHORT } from "./shifts";
+import { sheetFigures, sundayText } from "./salary-sheet";
 
 export interface ReportFilters {
   from?: string;
@@ -192,19 +193,19 @@ export async function buildReport(type: string, companyId: string, f: ReportFilt
         const st = p.staff;
         const rules = resolveRules(st, company.weeklyOff, defShift);
         const fixed = st.salaryType === "DAILY" ? num(st.basicSalary) : round2(num(st.basicSalary) + num(st.hra) + num(st.conveyance) + num(st.otherAllowance));
-        const salaryAmt = round2(num(p.grossEarnings) - num(p.otAmount) - num(p.bonus) - num(p.leaveDeduction));
-        const advance = round2(num(p.advanceDeduction) + num(p.loanDeduction));
-        const total = round2(salaryAmt + num(p.bonus) - num(p.lateDeduction) - num(p.otherDeduction) - advance);
+        const fg = sheetFigures(p);
         const v = vBy.get(p.id);
         const rev = st.revisions[0];
         const revThisMonth = rev && rev.effectiveFrom >= from;
+        const lessHours = num(p.lessHours);
         return {
-          thumb: st.thumbNo ?? "", sr: i + 1, name: `${st.name} (${st.staffCode})`, group: st.group?.name ?? "",
-          sunday: rules.weeklyOffs.includes(0) ? "Off" : "On", offDays: rules.weeklyOffs.map((d) => DAY_SHORT[d]).join("+") || "-",
-          monthDay: p.daysInMonth, duty: rules.workHours, payMode: st.payMode, salary: fixed, working: num(p.payableDays), salaryAmt,
-          prev: Math.max(prevBy.get(p.staffId) ?? 0, 0), addi: num(p.bonus), lessNote: p.lateNote ?? "", lessAmt: num(p.lateDeduction), advance, total,
-          ot: num(p.otHours), otAmt: num(p.otAmount), payable: num(p.netSalary), paid: num(p.paidAmount), date: p.payments[0]?.date ?? null,
-          entry: v ? v.status : "-", tallyAmt: v ? num(v.amount) : null, remark: [p.remarks, num(p.absentDays) ? `Ab ${num(p.absentDays)}` : ""].filter(Boolean).join(" | "),
+          thumb: st.thumbNo ?? "", sr: i + 1, name: st.name, group: st.group?.name ?? "",
+          sunday: sundayText(p.sundayNote, rules.weeklyOffs),
+          monthDay: fg.monthDay, duty: rules.workHours, payMode: st.payMode, salary: fixed, working: fg.working, salaryAmt: fg.salaryAmt,
+          prev: Math.max(prevBy.get(p.staffId) ?? 0, 0), addi: fg.addi, less: lessHours || (p.lateNote ?? ""), lessAmt: round2(fg.lessAmt + fg.other), advance: fg.advance, total: fg.total,
+          ot: fg.ot, otAmt: fg.otAmt, payable: fg.payable, paid: num(p.paidAmount), date: p.payments[0]?.date ?? null,
+          entry: v ? (v.status === "POSTED" ? "ok" : v.status.toLowerCase()) : "", tallyAmt: fg.tallyAmt, tallyText: `${Math.round(fg.tallyAmt)} ${st.name}`,
+          remark: [p.remarks, fg.other ? `other cut ${fg.other}` : ""].filter(Boolean).join(" | "), abDt: num(p.absentDays) || null,
           oldSalary: revThisMonth ? num(rev.oldBasic) : null, inc: revThisMonth ? num(rev.increment) : null, newSalary: revThisMonth ? num(rev.newBasic) : null,
         };
       });
@@ -212,19 +213,19 @@ export async function buildReport(type: string, companyId: string, f: ReportFilt
       return {
         ...base,
         title: "Salary Sheet",
-        subtitle: `${monthLabel(year, month)} | Total salary = Salary amt + Addi - Less - Advance - Other cut; Payable = Total + OT amount. Prev m salary = still unpaid from earlier months (shown, not added).`,
+        subtitle: `${monthLabel(year, month)} | Salary Amt = Salary / Month Day x Working Day; Less Amount = less hours x Salary / Month Day / Duty Hours; Total = Salary Amt + Addi - Less - Advance; Payable = Total + OT Amount; Tally Entry = Payable + Advance. Prev m salary = still unpaid from earlier months (shown, not added).`,
         columns: [
-          C("thumb", "Thum", "text", 0.6), C("sr", "Sr no", "number", 0.5), C("name", "Name", "text", 1.8), C("group", "Group", "text", 0.9), C("sunday", "Sunday On/Off", "text", 0.6),
+          C("thumb", "Thum", "text", 0.6), C("sr", "Sr no", "number", 0.5), C("name", "Name", "text", 1.6), C("group", "Group", "text", 0.9), C("sunday", "Sunday ON/Off", "text", 0.7),
           C("monthDay", "Month Day", "number", 0.6), C("duty", "Duty Hours", "number", 0.6), C("payMode", "Bank Cash", "text", 0.6), C("salary", "Salary", "money"),
-          C("working", "Working Day", "number", 0.6), C("salaryAmt", "Salary Amt", "money"), C("prev", "Prev m salary", "money"), C("addi", "Addi", "money"),
-          C("lessNote", "Less In/Out time", "text", 0.9), C("lessAmt", "Amount", "money"), C("advance", "Advance", "money"), C("total", "Total salary", "money"),
-          C("ot", "Over time", "number", 0.6), C("otAmt", "Over Time Amount", "money"), C("payable", "Payable salary", "money"), C("paid", "Paid salary", "money"),
-          C("date", "Date", "date"), C("entry", "Entry", "text", 0.7), C("tallyAmt", "Tally Entry Amount", "money"), C("remark", "Remark", "text", 1.2),
-          C("oldSalary", "Old salary", "money"), C("inc", "Salary inc", "money"), C("newSalary", "New salary", "money"),
+          C("working", "Working Day", "number", 0.6), C("salaryAmt", "Salary Amt", "money"), C("prev", "prev m salary", "money"), C("addi", "Addi", "money"),
+          C("less", "less In time out time", "text", 0.7), C("lessAmt", "Amount", "money"), C("advance", "Advance", "money"), C("total", "Total salary", "money"),
+          C("ot", "Over time", "number", 0.6), C("otAmt", "Over Time Amount", "money"), C("payable", "Payble salary", "money"), C("paid", "Paid salry", "money"),
+          C("date", "date", "date"), C("entry", "entry", "text", 0.5), C("tallyText", "Tally Entry Amount", "text", 1.3), C("remark", "Remark", "text", 1.1),
+          C("abDt", "Ab DT", "number", 0.5), C("oldSalary", "Old salary", "money"), C("inc", "salary in", "money"), C("newSalary", "new salary", "money"),
         ],
         rows: out,
         totals: out.length
-          ? { name: "TOTAL", salaryAmt: t("salaryAmt"), prev: t("prev"), addi: t("addi"), lessAmt: t("lessAmt"), advance: t("advance"), total: t("total"), ot: t("ot"), otAmt: t("otAmt"), payable: t("payable"), paid: t("paid"), tallyAmt: t("tallyAmt") }
+          ? { name: "TOTAL", salaryAmt: t("salaryAmt"), prev: t("prev"), addi: t("addi"), lessAmt: t("lessAmt"), advance: t("advance"), total: t("total"), ot: t("ot"), otAmt: t("otAmt"), payable: t("payable"), paid: t("paid"), tallyText: String(Math.round(t("tallyAmt"))) }
           : undefined,
       };
     }

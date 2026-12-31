@@ -27,6 +27,10 @@ export interface PayrollInput {
   bonus?: number;
   otherDeduction?: number;
   lateDeduction?: number; // late in / early out cut (amount)
+  lateHours?: number; // late in / early out HOURS: cut = hours x (basic per day / work hours), added to lateDeduction
+  payableDaysOverride?: number | null; // working days typed in the salary sheet (instead of attendance)
+  otHoursOverride?: number | null; // OT hours typed in the salary sheet (instead of attendance)
+  roundRupee?: boolean; // round salary amount, OT, late cut to whole rupees
   advanceOutstanding?: number;
   advanceRecoveryCap?: number | null; // null/undefined = recover full outstanding
   loanOutstanding?: number;
@@ -76,6 +80,8 @@ export interface PayrollResult {
  * - OT amount = OT hours x OT rate. OT rate = (staff OT rate, or basic per day / work hours) x OT multiplier.
  * - Shift rules can change weekly offs, work hours, OT multiplier, per-day basis (e.g. 26 days)
  *   and whether daily-wage staff are paid for weekly offs / holidays.
+ * - Salary sheet mode: working days / OT hours can be typed instead of attendance; late in / early out
+ *   hours are cut at basic per day / work hours. roundRupee rounds these amounts to whole rupees.
  * - Recoveries never make net salary negative: loan first, then advance, capped at what is left.
  */
 export function calculatePayroll(inp: PayrollInput): PayrollResult {
@@ -91,6 +97,7 @@ export function calculatePayroll(inp: PayrollInput): PayrollResult {
   const divisor = inp.salaryDivisor && inp.salaryDivisor > 0 ? inp.salaryDivisor : dim;
   const workHours = inp.workHours && inp.workHours > 0 ? inp.workHours : 8;
   const otMult = inp.otMultiplier && inp.otMultiplier > 0 ? inp.otMultiplier : 1;
+  const rr = (n: number) => (inp.roundRupee ? Math.round(n + Number.EPSILON) : round2(n));
 
   let present = 0, half = 0, wo = 0, hol = 0, pl = 0, ul = 0, absent = 0, ot = 0;
   for (const d of eachDay(from, to)) {
@@ -116,9 +123,16 @@ export function calculatePayroll(inp: PayrollInput): PayrollResult {
       default: absent += 1;
     }
   }
+  const sheetDays = inp.payableDaysOverride != null && inp.payableDaysOverride >= 0;
+  if (sheetDays) {
+    // working days typed in the salary sheet replace the attendance count
+    const wd = Math.min(Number(inp.payableDaysOverride), dim);
+    present = wd; half = 0; wo = 0; hol = 0; pl = 0; ul = 0; absent = round2(dim - wd);
+  }
+  if (inp.otHoursOverride != null && inp.otHoursOverride >= 0) ot = Number(inp.otHoursOverride);
   const presentDays = present + half * 0.5;
   const absentDays = absent + half * 0.5;
-  const payableDays = daily ? presentDays + pl + (inp.dailyPaidWeeklyOff ? wo : 0) + (inp.dailyPaidHolidays ? hol : 0) : presentDays + wo + hol + pl;
+  const payableDays = sheetDays ? present : daily ? presentDays + pl + (inp.dailyPaidWeeklyOff ? wo : 0) + (inp.dailyPaidHolidays ? hol : 0) : presentDays + wo + hol + pl;
   const unpaidDays = dim - payableDays;
 
   // hourly rate: staff's own OT rate, else basic per day / work hours; then x OT multiplier
@@ -126,13 +140,15 @@ export function calculatePayroll(inp: PayrollInput): PayrollResult {
   const baseRate = inp.otRatePerHour > 0 ? inp.otRatePerHour : perDayBasic / workHours;
   const otRate = round2(baseRate * otMult);
   const otHours = round2(ot);
-  const otAmount = round2(otHours * otRate);
+  const otAmount = rr(otHours * otRate);
+  const lateHours = round2(Math.max(inp.lateHours || 0, 0));
+  const lateFromHours = lateHours ? rr(lateHours * (perDayBasic / workHours)) : 0;
   const bonus = round2(inp.bonus || 0);
 
   let basic: number, hra: number, conveyance: number, otherAllowance: number, leaveDeduction: number;
   if (daily) {
     const f = payableDays / dim;
-    basic = round2(inp.basic * payableDays);
+    basic = rr(inp.basic * payableDays);
     hra = round2(inp.hra * f);
     conveyance = round2(inp.conveyance * f);
     otherAllowance = round2(inp.otherAllowance * f);
@@ -143,14 +159,14 @@ export function calculatePayroll(inp: PayrollInput): PayrollResult {
     conveyance = round2(inp.conveyance);
     otherAllowance = round2(inp.otherAllowance);
     const fixed = basic + hra + conveyance + otherAllowance;
-    leaveDeduction = round2(Math.min(fixed, (fixed / divisor) * unpaidDays));
+    leaveDeduction = rr(Math.min(fixed, (fixed / divisor) * unpaidDays));
   }
   const grossEarnings = round2(basic + hra + conveyance + otherAllowance + otAmount + bonus);
 
   let available = round2(grossEarnings - leaveDeduction);
   const otherDeduction = round2(Math.min(Math.max(inp.otherDeduction || 0, 0), Math.max(available, 0)));
   available = round2(available - otherDeduction);
-  const lateDeduction = round2(Math.min(Math.max(inp.lateDeduction || 0, 0), Math.max(available, 0)));
+  const lateDeduction = round2(Math.min(Math.max(inp.lateDeduction || 0, 0) + lateFromHours, Math.max(available, 0)));
   available = round2(available - lateDeduction);
 
   const loanOut = Math.max(inp.loanOutstanding || 0, 0);

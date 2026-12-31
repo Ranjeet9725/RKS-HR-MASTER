@@ -38,12 +38,19 @@ export const shiftInclude = {
 } as const;
 
 type StaffWithShift = {
+  dutyHours?: unknown; // staff's own duty hours (overrides the shift's work hours)
   shift?: ShiftLike | null;
   group?: { shift?: ShiftLike | null } | null;
   contractor?: { shift?: ShiftLike | null } | null;
 };
 
 export function resolveRules(staff: StaffWithShift, companyWeeklyOff: number, defaultShift?: ShiftLike | null): StaffRules {
+  const r = resolveShift(staff, companyWeeklyOff, defaultShift);
+  const own = num(staff.dutyHours);
+  return own > 0 ? { ...r, workHours: own } : r;
+}
+
+function resolveShift(staff: StaffWithShift, companyWeeklyOff: number, defaultShift?: ShiftLike | null): StaffRules {
   const pick: [ShiftLike | null | undefined, StaffRules["source"]][] = [
     [staff.shift, "Staff"],
     [staff.group?.shift, "Group"],

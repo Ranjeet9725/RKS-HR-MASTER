@@ -80,12 +80,36 @@ export async function computeForStaff(tx: Tx | typeof prisma, o: GenerateOptions
     recoveryCaps(tx, staff.id),
     tx.payAdjustment.findUnique({ where: { staffId_year_month: { staffId: staff.id, year: o.year, month: o.month } } }),
   ]);
+  return { staff, rules, ...calcFromData(staff, rules, { att, hols, out, caps, adj }, o) };
+}
+
+type CalcStaff = {
+  salaryType: "MONTHLY" | "DAILY";
+  basicSalary: unknown; hra: unknown; conveyance: unknown; otherAllowance: unknown; otRatePerHour: unknown;
+  joiningDate: Date; leavingDate: Date | null;
+  company: { weeklyOff: number; roundSalary: boolean };
+};
+type CalcData = {
+  att: { date: Date; status: string; otHours: unknown }[];
+  hols: { date: Date }[];
+  out: { advance: number; loan: number };
+  caps: { advCap: number | null; loanInst: number };
+  adj: { addition: unknown; otherDeduction: unknown; lateDeduction: unknown; lateNote: string | null; remarks: string | null; lessHours: unknown; workingDays: unknown; otHours: unknown; advance: unknown; sundayNote: string | null } | null;
+};
+
+/** Pure part of the salary calculation (shared by single salary, bulk salary and the salary-sheet preview). */
+export function calcFromData(staff: CalcStaff, rules: ReturnType<typeof resolveRules>, d: CalcData, o: Pick<GenerateOptions, "year" | "month" | "bonus" | "otherDeduction" | "lateDeduction" | "lateNote" | "remarks" | "advanceDeductionOverride" | "loanDeductionOverride">) {
+  const { att, hols, out, caps, adj } = d;
   // values typed on the single-salary form win; otherwise the month's salary-sheet entries are used
   const bonus = o.bonus ?? num(adj?.addition);
   const otherDeduction = o.otherDeduction ?? num(adj?.otherDeduction);
   const lateDeduction = o.lateDeduction ?? num(adj?.lateDeduction);
   const lateNote = o.lateNote ?? adj?.lateNote ?? null;
   const remarks = o.remarks ?? adj?.remarks ?? undefined;
+  const lessHours = num(adj?.lessHours);
+  // advance / kharchi typed in the salary sheet: what is not in the advance register yet is recorded as a new advance
+  const sheetAdvance = o.advanceDeductionOverride == null && adj?.advance != null ? num(adj.advance) : null;
+  const kharchiExtra = sheetAdvance != null ? round2(Math.max(sheetAdvance - out.advance, 0)) : 0;
   const result = calculatePayroll({
     year: o.year,
     month: o.month,
@@ -104,14 +128,61 @@ export async function computeForStaff(tx: Tx | typeof prisma, o: GenerateOptions
     bonus,
     otherDeduction,
     lateDeduction,
-    advanceOutstanding: out.advance,
+    lateHours: lessHours,
+    payableDaysOverride: adj?.workingDays != null ? num(adj.workingDays) : null,
+    otHoursOverride: adj?.otHours != null ? num(adj.otHours) : null,
+    roundRupee: staff.company.roundSalary,
+    advanceOutstanding: round2(out.advance + kharchiExtra),
     advanceRecoveryCap: caps.advCap,
     loanOutstanding: out.loan,
     loanInstallment: caps.loanInst,
-    advanceDeductionOverride: o.advanceDeductionOverride,
+    advanceDeductionOverride: o.advanceDeductionOverride ?? sheetAdvance,
     loanDeductionOverride: o.loanDeductionOverride,
   });
-  return { staff, result: { ...result, rulesNote: rulesNote(rules, staff.salaryType) }, rules, lateNote, remarks };
+  const sheet = {
+    lessHours,
+    sundayNote: adj?.sundayNote || null,
+    sheetDays: adj?.workingDays != null,
+  };
+  const note = lateNote || (lessHours ? `${lessHours} h less (in / out time)` : null);
+  return { result: { ...result, rulesNote: rulesNote(rules, staff.salaryType) }, lateNote: note, remarks, sheet, kharchiExtra };
+}
+
+/** Salary-sheet preview for many staff at once (few queries, so it stays quick for 500+ staff). */
+export async function sheetPreview(companyId: string, year: number, month: number, staffIds: string[]) {
+  const from = monthStart(year, month), to = monthEnd(year, month);
+  const [staff, defShift, att, hols, advRows, recs, adjs] = await Promise.all([
+    prisma.staff.findMany({ where: { companyId, id: { in: staffIds } }, include: { company: true, ...shiftInclude } }),
+    prisma.shift.findFirst({ where: { companyId, isDefault: true } }),
+    prisma.attendance.findMany({ where: { companyId, staffId: { in: staffIds }, date: { gte: from, lte: to } } }),
+    prisma.holiday.findMany({ where: { companyId, date: { gte: from, lte: to } } }),
+    prisma.staffAdvance.findMany({ where: { companyId, staffId: { in: staffIds } } }),
+    prisma.payslip.groupBy({ by: ["staffId"], where: { companyId, staffId: { in: staffIds } }, _sum: { advanceDeduction: true, loanDeduction: true } }),
+    prisma.payAdjustment.findMany({ where: { companyId, year, month, staffId: { in: staffIds } } }),
+  ]);
+  const out = new Map<string, ReturnType<typeof calcFromData> & { rules: ReturnType<typeof resolveRules> }>();
+  for (const s of staff) {
+    const rules = resolveRules(s, s.company.weeklyOff, defShift);
+    const rows = advRows.filter((r) => r.staffId === s.id);
+    const rec = recs.find((r) => r.staffId === s.id)?._sum;
+    const recAdv = num(rec?.advanceDeduction), recLoan = num(rec?.loanDeduction);
+    const given = (t: string) => rows.filter((r) => r.type === t).reduce((a, r) => a + num(r.amount), 0);
+    const adv = openItems(rows.filter((r) => r.type === "ADVANCE"), recAdv);
+    const loan = openItems(rows.filter((r) => r.type === "LOAN"), recLoan);
+    const caps = {
+      advCap: adv.some((r) => num(r.installment) <= 0) ? null : adv.reduce((a, r) => a + num(r.installment), 0),
+      loanInst: loan.some((r) => num(r.installment) <= 0) ? 0 : loan.reduce((a, r) => a + num(r.installment), 0),
+    };
+    const calc = calcFromData(s, rules, {
+      att: att.filter((a) => a.staffId === s.id),
+      hols,
+      out: { advance: round2(given("ADVANCE") - recAdv), loan: round2(given("LOAN") - recLoan) },
+      caps,
+      adj: adjs.find((a) => a.staffId === s.id) ?? null,
+    }, { year, month });
+    out.set(s.id, { ...calc, rules });
+  }
+  return out;
 }
 
 /** Generates one payslip. Throws 409 if salary for this staff + month already exists. */
@@ -122,7 +193,16 @@ export async function generatePayslip(o: GenerateOptions) {
       const s = await tx.staff.findUnique({ where: { id: o.staffId } });
       throw new HttpError(409, `Salary for ${s?.name ?? "this staff"} for ${monthLabel(o.year, o.month)} is already generated`);
     }
-    const { staff, result: r, lateNote, remarks } = await computeForStaff(tx, o);
+    const { staff, result: r, lateNote, remarks, sheet, kharchiExtra } = await computeForStaff(tx, o);
+    if (kharchiExtra > 0) {
+      // kharchi / advance written only in the salary sheet: put it in the advance register so ledger and recovery stay right
+      const adv = await tx.staffAdvance.create({
+        data: { companyId: o.companyId, staffId: staff.id, type: "ADVANCE", date: monthEnd(o.year, o.month), amount: kharchiExtra, installment: 0, mode: "CASH", remarks: `Kharchi / advance from salary sheet ${monthLabel(o.year, o.month)}`, createdById: o.userId },
+      });
+      await tx.ledgerEntry.create({
+        data: { companyId: o.companyId, staffId: staff.id, date: monthEnd(o.year, o.month), type: "ADVANCE", refType: "ADVANCE", refId: adv.id, narration: `Kharchi / advance (salary sheet ${monthLabel(o.year, o.month)})`, debit: kharchiExtra },
+      });
+    }
     const slip = await tx.payslip.create({
       data: {
         companyId: o.companyId,
@@ -131,6 +211,7 @@ export async function generatePayslip(o: GenerateOptions) {
         month: o.month,
         salaryType: staff.salaryType,
         ...r,
+        ...sheet,
         lateNote: lateNote || null,
         remarks,
         generatedById: o.userId,
