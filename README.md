@@ -1,5 +1,7 @@
 # RKS HR MASTER
 
+**Live site:** https://rks-hr-master.vercel.app  (login ID: `Ranjeet_admin_hr`)
+
 **SMART MANAGEMENT. COMPLETE CONTROL.**
 HR and salary web app for Ranjeet Kumar Sharma. Staff, attendance, leave, salary with formula, salary sheet, loan/advance, staff ledger, HR letters, shifts, reports, Tally voucher XML, Google Sheets, WhatsApp bot (off by default), staff self-service portal.
 
