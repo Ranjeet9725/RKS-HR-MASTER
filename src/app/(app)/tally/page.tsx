@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import { FileCode2, Download, Send, Eye, RotateCcw, Trash2, Laptop, KeyRound, CheckCircle2, XCircle, Copy } from "lucide-react";
+import { FileCode2, Download, Send, Eye, RotateCcw, Trash2, Laptop, KeyRound, CheckCircle2, XCircle, Copy, Link2 } from "lucide-react";
 import { useApi, Spinner, ErrorBox, Empty, Badge, apiFetch, toast, fmtMoney, fmtDate, Modal, MONTHS } from "@/components/ui";
 import { usePerms, useMe } from "@/components/usePerms";
 
@@ -44,6 +44,25 @@ export default function TallyPage() {
     } catch (e) {
       toast((e as Error).message, "err");
     }
+  }
+  // one-click starter for the Tally laptop: site address and key are already filled in, so it connects on double-click
+  function downloadStarter() {
+    if (!newKey) return;
+    const site = window.location.origin;
+    const bat = [
+      "@echo off",
+      "title RKS HR MASTER - Tally Connector",
+      "cd /d \"%~dp0\"",
+      "echo Connecting TallyPrime on this computer to " + site + " ...",
+      `powershell -NoProfile -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol='Tls12'; Invoke-WebRequest -UseBasicParsing '${site}/tally-connector.ps1' -OutFile '%~dp0tally-connector.ps1'"`,
+      `powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0tally-connector.ps1" -Site "${site}" -Key "${newKey}" -TallyUrl "http://localhost:9000"`,
+      "pause",
+      "",
+    ].join("\r\n");
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([bat], { type: "application/octet-stream" }));
+    a.download = "Connect-Tally.bat";
+    a.click();
   }
   async function send() {
     setBusy(true);
@@ -140,8 +159,8 @@ export default function TallyPage() {
           <b className="mr-auto">Tally Connector (laptop / PC where TallyPrime runs)</b>
           {isSuper && (
             <>
-              <button className="btn-outline btn-sm" onClick={() => makeKey(false)}>
-                <KeyRound size={12} /> {conn?.configured ? "Make new key" : "Make connector key"}
+              <button className={conn?.configured ? "btn-outline btn-sm" : "btn-primary"} onClick={() => makeKey(false)}>
+                {conn?.configured ? <><KeyRound size={12} /> Connect again (new key)</> : <><Link2 size={16} /> Connect Tally</>}
               </button>
               {conn?.configured && (
                 <button className="btn-outline btn-sm text-red-600" onClick={() => makeKey(true)}>
@@ -153,7 +172,7 @@ export default function TallyPage() {
         </div>
         {!conn?.configured ? (
           <p className="text-slate-600 dark:text-slate-300">
-            Not set up. {isSuper ? "Click Make connector key, then follow the steps." : "Ask the Super Admin to set it up."} The website cannot reach a Tally inside your laptop by itself, so a small program runs on that laptop and
+            Not connected. {isSuper ? "Click Connect Tally and follow the steps on the laptop." : "Ask the Super Admin to connect Tally."} The website cannot reach a Tally inside your laptop by itself, so a small program runs on that laptop and
             carries the vouchers you send.
           </p>
         ) : (
@@ -311,9 +330,18 @@ export default function TallyPage() {
           </button>
         </div>
       </Modal>
-      <Modal open={!!newKey} onClose={() => setNewKey(null)} title="Tally Connector key - copy it now">
+      <Modal open={!!newKey} onClose={() => setNewKey(null)} title="Connect Tally - steps on the laptop">
         <div className="space-y-3 text-sm">
-          <p>This key is shown only once. Keep it private: anyone with it can collect the vouchers you send.</p>
+          <button className="btn-primary w-full" onClick={downloadStarter}>
+            <Download size={16} /> Download Connect-Tally (ready to run)
+          </button>
+          <ol className="list-decimal space-y-1 pl-5">
+            <li>Copy <b>Connect-Tally.bat</b> to the laptop where TallyPrime is (pen drive / WhatsApp / email to yourself).</li>
+            <li>In TallyPrime: F1 Help &gt; Settings &gt; Connectivity &gt; TallyPrime acts as <b>Both</b>, port <b>9000</b>. Open your company.</li>
+            <li>Double-click <b>Connect-Tally.bat</b> (if Windows asks: More info &gt; Run anyway). Keep the black window open.</li>
+            <li>This page will show <b>Connector online</b> and the company open in Tally. Then just use <b>Send to Tally</b>.</li>
+          </ol>
+          <p className="text-xs text-slate-500">The file holds the connector key: keep it private. Key shown only this once; if the file is lost, click Connect again. Manual way (advanced):</p>
           <div className="flex gap-2">
             <input className="input font-mono text-xs" readOnly value={newKey ?? ""} onFocus={(e) => e.target.select()} />
             <button className="btn-outline" onClick={() => { navigator.clipboard.writeText(newKey ?? ""); toast("Key copied"); }}>
@@ -321,7 +349,12 @@ export default function TallyPage() {
             </button>
           </div>
           <ol className="list-decimal space-y-1 pl-5">
-            <li>On the laptop with TallyPrime, download <a className="underline" href="/tally-connector.ps1" download>tally-connector.ps1</a> (open this website on that laptop).</li>
+            <li>
+              On the laptop with TallyPrime, open this website and download the connector:{" "}
+              <a className="btn-gold btn-sm" href="/tally-connector.ps1" download>
+                <Download size={12} /> Download Tally Connector
+              </a>
+            </li>
             <li>In TallyPrime: F1 Help &gt; Settings &gt; Connectivity &gt; TallyPrime acts as <b>Both</b>, port <b>9000</b>. Open the company.</li>
             <li>In the Downloads folder, Shift + right-click &gt; Open PowerShell window here, and run:<br /><code className="text-xs">powershell -ExecutionPolicy Bypass -File .\tally-connector.ps1</code></li>
             <li>Enter this website address ({typeof window !== "undefined" ? window.location.origin : ""}), paste the key, press Enter for Tally address.</li>
