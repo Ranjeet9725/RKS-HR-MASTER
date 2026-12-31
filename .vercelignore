@@ -1,0 +1,17 @@
+node_modules
+.next
+.env
+.env.*
+!.env.example
+.pgdata
+backups
+uploads
+.claude
+*.zip
+*.xlsx
+*.xls
+*.pdf
+*.csv
+*.tdl
+*.txt
+*.ps1

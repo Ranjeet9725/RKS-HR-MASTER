@@ -20,3 +20,5 @@ next-env.d.ts
 /*.tdl
 /*.txt
 /*.ps1
+.vercel
+.env*

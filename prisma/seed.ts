@@ -6,7 +6,8 @@ import { DEFAULT_PERMISSIONS } from "../src/lib/permissions";
 import { generatePayslip, recordPayment, createAdvance } from "../src/lib/services/payroll";
 import { applyLeave, decideLeave } from "../src/lib/services/leave";
 
-const prisma = new PrismaClient();
+// remote databases (e.g. Neon on Vercel) are slower, so allow longer transactions
+const prisma = new PrismaClient({ transactionOptions: { maxWait: 20000, timeout: 120000 } });
 const D = (y: number, m: number, d: number) => new Date(Date.UTC(y, m - 1, d));
 
 async function main() {
