@@ -2,6 +2,7 @@
 import { Prisma } from "@prisma/client";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
+import os from "node:os";
 import { prisma } from "./db";
 import { HttpError } from "./util";
 
@@ -37,7 +38,8 @@ export async function makeBackup() {
 
 export async function saveBackupFile(label: string) {
   const data = await makeBackup();
-  const dir = path.join(process.cwd(), "backups");
+  // on Vercel the app folder is read-only, so the safety copy goes to the temp folder there
+  const dir = process.env.VERCEL ? path.join(os.tmpdir(), "backups") : path.join(process.cwd(), "backups");
   await mkdir(dir, { recursive: true });
   const file = path.join(dir, `${label}-${new Date().toISOString().replace(/[:.]/g, "-")}.json`);
   await writeFile(file, JSON.stringify(data));

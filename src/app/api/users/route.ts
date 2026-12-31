@@ -6,7 +6,8 @@ import { audit } from "@/lib/audit";
 import { hashPassword, newToken, passwordProblem, sha256 } from "@/lib/auth";
 import { HttpError } from "@/lib/util";
 
-const appUrl = () => (process.env.APP_URL || "http://localhost:3000").replace(/\/$/, "");
+const appUrl = () =>
+  (process.env.APP_URL || (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : "http://localhost:3000")).replace(/\/$/, "");
 
 async function issueLink(userId: string, hours: number) {
   const token = newToken();
